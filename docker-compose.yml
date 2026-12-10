@@ -1,0 +1,38 @@
+# docker compose up --build    ->  http://localhost:3000   (API docs: /api/docs)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: portal
+      POSTGRES_DB: research_portal
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal -d research_portal"]
+      interval: 3s
+      retries: 20
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://portal:portal@db:5432/research_portal
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-string-in-production}
+      CORS_ORIGIN: http://localhost:3000
+    ports: ["3000:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  # One-off: load demo users and requests ->  docker compose run --rm seed
+  seed:
+    build: .
+    command: ["node", "src/db/seed.js"]
+    environment:
+      DATABASE_URL: postgresql://portal:portal@db:5432/research_portal
+      NODE_ENV: development
+    depends_on:
+      db: { condition: service_healthy }
+    profiles: [tools]
+
+volumes:
+  pgdata:

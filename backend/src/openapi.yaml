@@ -1,0 +1,449 @@
+openapi: 3.0.3
+info:
+  title: Research Request & Delivery Portal API
+  version: 1.0.0
+  description: |
+    Clients submit research requests, analysts triage, research and deliver them, admins
+    oversee everything.
+
+    **Workflow:** `SUBMITTED → TRIAGED → IN_PROGRESS → DELIVERED`
+    (plus `REJECTED`, `CANCELLED`, revision loop `DELIVERED → IN_PROGRESS`).
+
+    **Auth:** `POST /api/auth/login` returns a JWT. Click **Authorize** and paste it.
+    Demo accounts (after `npm run seed`): `client@demo.com`, `analyst@demo.com`,
+    `admin@demo.com` — password `Password123!`.
+servers:
+  - url: /
+tags:
+  - name: Auth
+  - name: Requests
+  - name: Users
+  - name: System
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    RequestId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: validation_error }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+
+    Role:
+      type: string
+      enum: [client, analyst, admin]
+
+    Status:
+      type: string
+      enum: [SUBMITTED, TRIAGED, IN_PROGRESS, DELIVERED, REJECTED, CANCELLED]
+
+    Priority:
+      type: string
+      enum: [low, normal, high, urgent]
+
+    Category:
+      type: string
+      enum: [market_analysis, vendor_evaluation, technology_trend, competitive_landscape]
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        organization: { type: string, nullable: true }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    Session:
+      type: object
+      properties:
+        token: { type: string, description: "JWT access token (Bearer)" }
+        user: { $ref: "#/components/schemas/User" }
+
+    ResearchRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string, example: RR-000042 }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        priority: { $ref: "#/components/schemas/Priority" }
+        status: { $ref: "#/components/schemas/Status" }
+        client_id: { type: string, format: uuid }
+        client_name: { type: string }
+        client_organization: { type: string, nullable: true }
+        assignee_id: { type: string, format: uuid, nullable: true }
+        assignee_name: { type: string, nullable: true }
+        due_date: { type: string, format: date, nullable: true }
+        version: { type: integer, description: "Incremented on every change (optimistic locking)" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time, nullable: true }
+
+    Action:
+      type: object
+      properties:
+        action: { type: string, example: start }
+        to: { $ref: "#/components/schemas/Status" }
+        requires: { type: array, items: { type: string } }
+        describe: { type: string }
+
+    Event:
+      type: object
+      properties:
+        id: { type: integer }
+        action: { type: string }
+        from_status: { type: string, nullable: true }
+        to_status: { type: string }
+        note: { type: string, nullable: true }
+        actor_name: { type: string }
+        actor_role: { $ref: "#/components/schemas/Role" }
+        created_at: { type: string, format: date-time }
+
+    Deliverable:
+      type: object
+      properties:
+        id: { type: integer }
+        version: { type: integer }
+        title: { type: string }
+        summary: { type: string }
+        content: { type: string }
+        author_name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    Comment:
+      type: object
+      properties:
+        id: { type: integer }
+        body: { type: string }
+        internal: { type: boolean, description: "Only visible to analysts and admins" }
+        author_name: { type: string }
+        author_role: { $ref: "#/components/schemas/Role" }
+        created_at: { type: string, format: date-time }
+
+security:
+  - bearerAuth: []
+
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      summary: Liveness + database check
+      security: []
+      responses:
+        "200": { description: OK }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a client account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                password: { type: string, minLength: 10, description: "letters and numbers" }
+                organization: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and receive a JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: analyst@demo.com }
+                password: { type: string, example: Password123! }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/requests:
+    get:
+      tags: [Requests]
+      summary: List requests visible to the caller (keyset pagination)
+      description: |
+        Clients see their own requests; analysts see their assignments plus the triage
+        queue; admins see all. Pass `nextCursor` from the previous page as `cursor`.
+      parameters:
+        - { name: status, in: query, schema: { type: string }, description: "comma-separated, e.g. TRIAGED,IN_PROGRESS" }
+        - { name: priority, in: query, schema: { $ref: "#/components/schemas/Priority" } }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/Category" } }
+        - { name: assignee, in: query, schema: { type: string, enum: [me, unassigned] } }
+        - { name: q, in: query, schema: { type: string }, description: "title or reference contains" }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ResearchRequest" }
+                  nextCursor: { type: string, nullable: true }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Requests]
+      summary: Submit a research request (client)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, description, category]
+              properties:
+                title: { type: string, minLength: 5, maxLength: 200 }
+                description: { type: string, minLength: 20 }
+                category: { $ref: "#/components/schemas/Category" }
+                priority: { $ref: "#/components/schemas/Priority" }
+                dueDate: { type: string, format: date }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request: { $ref: "#/components/schemas/ResearchRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/requests/stats:
+    get:
+      tags: [Requests]
+      summary: Counts by stage for the caller's visible requests
+      responses:
+        "200": { description: OK }
+
+  /api/requests/{id}:
+    get:
+      tags: [Requests]
+      summary: Request detail with timeline, deliverables, comments and allowed actions
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request: { $ref: "#/components/schemas/ResearchRequest" }
+                  events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+                  deliverables: { type: array, items: { $ref: "#/components/schemas/Deliverable" } }
+                  comments: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+                  availableActions: { type: array, items: { $ref: "#/components/schemas/Action" } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/requests/{id}/transitions:
+    post:
+      tags: [Requests]
+      summary: Move a request through the workflow
+      description: |
+        | action | from | to | who |
+        |---|---|---|---|
+        | `triage` | SUBMITTED | TRIAGED | analyst, admin (needs `assigneeId`) |
+        | `reject` | SUBMITTED | REJECTED | analyst, admin (needs `note`) |
+        | `cancel` | SUBMITTED | CANCELLED | owning client, admin |
+        | `start` | TRIAGED | IN_PROGRESS | assigned analyst |
+        | `deliver` | IN_PROGRESS | DELIVERED | assigned analyst (needs `deliverable`) |
+        | `request_revision` | DELIVERED | IN_PROGRESS | owning client (needs `note`) |
+        | `reassign` | TRIAGED, IN_PROGRESS | TRIAGED | admin (needs `assigneeId`) |
+
+        Send `expectedVersion` to get `409` instead of overwriting a concurrent change.
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [triage, reject, cancel, start, deliver, request_revision, reassign]
+                note: { type: string }
+                assigneeId: { type: string, format: uuid }
+                priority: { $ref: "#/components/schemas/Priority" }
+                dueDate: { type: string, format: date }
+                expectedVersion: { type: integer }
+                deliverable:
+                  type: object
+                  required: [title, summary, content]
+                  properties:
+                    title: { type: string }
+                    summary: { type: string }
+                    content: { type: string }
+      responses:
+        "200": { description: Updated request and the caller's next possible actions }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/requests/{id}/comments:
+    post:
+      tags: [Requests]
+      summary: Comment on a request (`internal` notes are analyst/admin only)
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string }
+                internal: { type: boolean, default: false }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  comment: { $ref: "#/components/schemas/Comment" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/users/analysts:
+    get:
+      tags: [Users]
+      summary: Active analysts with open workload (analyst, admin)
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users (admin)
+      parameters:
+        - { name: role, in: query, schema: { $ref: "#/components/schemas/Role" } }
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Users]
+      summary: Create a user with any role (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password, role]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                password: { type: string, minLength: 10 }
+                role: { $ref: "#/components/schemas/Role" }
+                organization: { type: string }
+      responses:
+        "201": { description: Created }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/users/{id}:
+    patch:
+      tags: [Users]
+      summary: Change role or deactivate (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { $ref: "#/components/schemas/Role" }
+                isActive: { type: boolean }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
